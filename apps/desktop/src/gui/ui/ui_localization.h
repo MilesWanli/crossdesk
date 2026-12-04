@@ -376,6 +376,21 @@ inline int ApplyStreamWindowStrings(
       Text(localization::transport_encryption_enabled[language]));
   strings.set_stats_encryption_disabled(
       Text(localization::transport_encryption_disabled[language]));
+  strings.set_control_center(Text(localization::Literal("控制中心", language)));
+  strings.set_section_display(Text(localization::Literal("显示器", language)));
+  strings.set_section_window(Text(localization::Literal("窗口", language)));
+  strings.set_section_sound(Text(localization::Literal("声音", language)));
+  strings.set_section_security(Text(localization::Literal("安全", language)));
+  strings.set_section_peripherals(Text(localization::Literal("外设", language)));
+  strings.set_section_tools(Text(localization::Literal("工具", language)));
+  strings.set_section_more(Text(localization::Literal("更多", language)));
+  strings.set_enter_fullscreen(Text(localization::Literal("进入全屏", language)));
+  strings.set_end_session(Text(localization::Literal("退出远控", language)));
+  strings.set_network_quality(Text(localization::Literal("网络质量", language)));
+  strings.set_network_excellent(Text(localization::Literal("网络优秀", language)));
+  strings.set_network_good(Text(localization::Literal("网络良好", language)));
+  strings.set_network_fair(Text(localization::Literal("网络一般", language)));
+  strings.set_network_poor(Text(localization::Literal("网络较差", language)));
   return language;
 }
 

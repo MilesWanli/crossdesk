@@ -41,7 +41,7 @@ apps/desktop/src/gui/
 │   ├── crossdesk_ui.slint           # 界面组件导出入口
 │   ├── common.slint                 # 共享控件、字体尺寸、颜色和图标字形
 │   ├── main_window.slint            # 主窗口、面板、设置及对话框
-│   ├── stream_window.slint          # 单连接串流窗口和控制栏
+│   ├── stream_window.slint          # 单连接串流窗口、标题栏会话栏（网络格与控制中心）和全屏悬浮控制栏
 │   ├── gallery_view.slint           # 桌面墙、放大视图和群控
 │   ├── file_browser.slint           # 双栏文件传输窗口
 │   ├── server_window.slint          # 主窗口内的被控会话面板
@@ -51,6 +51,17 @@ apps/desktop/src/gui/
 ```
 
 平台私有 GUI 实现统一位于 `apps/desktop/src/platform/<os>/gui/`，包括托盘、macOS Metal 渲染与权限、Windows 服务运行时等；Windows 与 Linux 共用的 OpenGL 渲染器位于 `apps/desktop/src/platform/common/gui/`。
+
+会话窗口的标题栏按平台提供不同实现，Slint 侧只消费统一属性：
+
+| 平台 | `custom-titlebar` | `frameless-window` | 标题栏来源 |
+| --- | --- | --- | --- |
+| Windows | 是 | 是 | `window_frame.cpp` 用 `WM_NCCALCSIZE` / `WM_NCHITTEST` / `WM_GETMINMAXINFO` 去掉原生标题栏并保留缩放边与阴影 |
+| macOS | 是 | 否 | `metal_video_renderer.mm` 启用 `FullSizeContentView` 扩展原生标题栏，保留红绿灯 |
+| Linux X11 / XWayland | 是 | 是 | Slint 自绘，`gui_application.cpp` 判断 X11 驱动 |
+| Linux 原生 Wayland | 否 | 否 | 系统装饰；保留悬浮控制栏 |
+
+`network_quality.h` 把往返时延与丢包率映射为标题栏的四格信号，未知状态显示为灰色空槽；`remote_session.h` 的 `NetTrafficStatsCache` 提供样本与新鲜度判定。
 
 ## 分层关系
 

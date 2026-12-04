@@ -656,6 +656,20 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"隐私提示画面", {"隐私提示画面", "Privacy notice", "Экран с уведомлением", "隱私提示畫面", "プライバシー通知画面", "프라이버시 안내 화면", "Datenschutzhinweis anzeigen", "Avis de confidentialité", "Aviso de privacidad", "Aviso de privacidade", "Gizlilik bildirimi", "הודעת פרטיות"}},
   {"纯黑画面", {"纯黑画面", "Black screen", "Чёрный экран", "純黑畫面", "黒一色の画面", "검은 화면", "Schwarzer Bildschirm", "Écran noir", "Pantalla negra", "Tela preta", "Siyah ekran", "מסך שחור"}},
   {"关闭实体显示器", {"关闭实体显示器", "Turn off physical displays", "Отключить физические мониторы", "關閉實體顯示器", "物理ディスプレイをオフにする", "실제 디스플레이 끄기", "Physische Monitore ausschalten", "Éteindre les écrans physiques", "Apagar las pantallas físicas", "Desligar monitores físicos", "Fiziksel ekranları kapat", "כיבוי הצגים הפיזיים"}},
+  {"显示器", {"显示器", "Display", "Экран", "顯示器", "ディスプレイ", "디스플레이", "Bildschirm", "Écran", "Pantalla", "Tela", "Ekran", "מסך"}},
+  {"声音", {"声音", "Sound", "Звук", "聲音", "サウンド", "소리", "Ton", "Son", "Sonido", "Som", "Ses", "שמע"}},
+  {"控制中心", {"控制中心", "Control Center", "Центр управления", "控制中心", "コントロールセンター", "제어 센터", "Kontrollzentrum", "Centre de contrôle", "Centro de control", "Central de controle", "Denetim merkezi", "מרכז שליטה"}},
+  {"窗口", {"窗口", "Window", "Окно", "視窗", "ウィンドウ", "창", "Fenster", "Fenêtre", "Ventana", "Janela", "Pencere", "חלון"}},
+  {"安全", {"安全", "Security", "Безопасность", "安全性", "セキュリティ", "보안", "Sicherheit", "Sécurité", "Seguridad", "Segurança", "Güvenlik", "אבטחה"}},
+  {"外设", {"外设", "Peripherals", "Периферия", "周邊裝置", "周辺機器", "주변 장치", "Peripherie", "Périphériques", "Periféricos", "Periféricos", "Çevre birimleri", "התקנים היקפיים"}},
+  {"工具", {"工具", "Tools", "Инструменты", "工具", "ツール", "도구", "Werkzeuge", "Outils", "Herramientas", "Ferramentas", "Araçlar", "כלים"}},
+  {"进入全屏", {"进入全屏", "Enter fullscreen", "На весь экран", "進入全螢幕", "全画面表示", "전체 화면", "Vollbild", "Plein écran", "Pantalla completa", "Tela cheia", "Tam ekran", "מסך מלא"}},
+  {"退出远控", {"退出远控", "End session", "Завершить сеанс", "結束遠端連線", "セッション終了", "세션 종료", "Sitzung beenden", "Terminer la session", "Finalizar sesión", "Encerrar sessão", "Oturumu bitir", "סיים הפעלה"}},
+  {"网络质量", {"网络质量", "Network quality", "Качество сети", "網路品質", "ネットワーク品質", "네트워크 품질", "Netzwerkqualität", "Qualité du réseau", "Calidad de red", "Qualidade da rede", "Ağ kalitesi", "איכות רשת"}},
+  {"网络优秀", {"优秀", "Excellent", "Отлично", "極佳", "最高", "매우 좋음", "Ausgezeichnet", "Excellent", "Excelente", "Excelente", "Mükemmel", "מצוין"}},
+  {"网络良好", {"良好", "Good", "Хорошо", "良好", "良好", "좋음", "Gut", "Bon", "Buena", "Bom", "İyi", "טוב"}},
+  {"网络一般", {"一般", "Fair", "Удовлетворительно", "一般", "普通", "보통", "Mäßig", "Moyen", "Regular", "Regular", "Orta", "בינוני"}},
+  {"网络较差", {"较差", "Poor", "Плохо", "較差", "不良", "나쁨", "Schlecht", "Faible", "Mala", "Ruim", "Kötü", "ירוד"}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };

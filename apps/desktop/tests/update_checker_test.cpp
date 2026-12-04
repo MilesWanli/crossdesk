@@ -42,7 +42,7 @@ bool TestAsyncAndSchedule() {
       gate.wait();
     }
     return VersionInfo{"1.0.0"};
-  });
+  }, true);
   const TimePoint now{};
   bool ok = Expect("initial state has no result", !checker.latest());
   checker.Poll(now);
@@ -95,7 +95,7 @@ bool TestRetryAndCachedResult() {
           throw std::runtime_error("simulated network failure");
         }
         return VersionInfo{"1.3.5", "", "", "", 1};
-      });
+      }, true);
   TimePoint now{};
   checker.Poll(now);
   bool ok = Complete(checker, now);
@@ -152,11 +152,37 @@ bool TestStopDuringFetch() {
                     !checker.RequestCheck());
 }
 
+bool TestAutomaticDisabledByDefault() {
+  int calls = 0;
+  UpdateChecker checker("1.0.0", [&]() -> std::optional<VersionInfo> {
+    ++calls;
+    return VersionInfo{"2.0.0", "Release", "Notes", "2026-12-04", 1};
+  });
+  const TimePoint now{};
+  checker.Poll(now);
+  checker.Poll(now + 48h);
+  bool ok = Expect("no automatic check at startup or on schedule",
+                   calls == 0 && checker.status() == Status::Idle &&
+                       !checker.latest());
+  ok &= Expect("manual request still starts a check", checker.RequestCheck(now));
+  ok &= Complete(checker, now);
+  ok &= Expect("manual result is consumed with automatic checks disabled",
+               calls == 1 && checker.status() == Status::Available &&
+                   checker.update_available() && checker.latest() &&
+                   checker.latest()->version == "2.0.0");
+  checker.Poll(now + 48h);
+  ok &= Expect("automatic checks stay disabled after a manual result",
+               calls == 1);
+  checker.Stop();
+  return ok;
+}
+
 }  // namespace
 
 int main() {
   bool ok = TestAsyncAndSchedule();
   ok &= TestRetryAndCachedResult();
   ok &= TestStopDuringFetch();
+  ok &= TestAutomaticDisabledByDefault();
   return ok ? 0 : 1;
 }

@@ -126,7 +126,9 @@ DeskHub connections are muted by default. Enable sound with **Select → More �
 
 ## Session controls
 
-Each connection opens its own control window. The first connection uses the default window size. Reconnecting restores the last windowed size for that device. You can view multiple devices at once. Focus a window to direct keyboard and mouse input to that device. Closing a control window disconnects that device and leaves the other connections running. If DeskHub is using the device, its preview stays connected. Expand the control bar if it is collapsed, and hover over icons to see their tooltips.
+Each connection opens its own control window. The first connection uses the default window size. Reconnecting restores the last windowed size for that device. You can view multiple devices at once. Focus a window to direct keyboard and mouse input to that device. Closing a control window disconnects that device and leaves the other connections running. If DeskHub is using the device, its preview stays connected.
+
+The right side of the window title bar shows the current connection quality. Its four bars mean unknown, poor, fair, good, and excellent; hover to see the round-trip time, packet loss, and direct or relay mode. The indicator shows empty grey bars while disconnected or when the peer stops reporting, which does not mean the connection is healthy. The adjacent **Control Center** button groups display, video, window, sound, security, peripherals, tools, and more actions, with fullscreen and end-session in its footer. The floating capsule appears only in fullscreen; windowed sessions use the title-bar buttons. Sessions using native Wayland decorations have no session bar and keep the capsule. Hover over icons to see their tooltips.
 
 | Control | Action |
 | --- | --- |
@@ -313,7 +315,7 @@ Devices supporting preview subscriptions can pause video while their views are h
 
 ### Check for updates
 
-CrossDesk checks for new versions on startup. You can also open **Menu → About → Check for updates** and read the release notes. Follow the available install or download option. Save work and finish file transfers before installing; connections will be interrupted. See the [update guide](UPDATER.md) (Chinese) for recovery steps.
+CrossDesk does not check for new versions automatically. To check manually, open **Menu → About → Check for updates** and read the release notes. Follow the available install or download option. Save work and finish file transfers before installing; connections will be interrupted. See the [update guide](UPDATER.md) (Chinese) for recovery steps.
 
 <a id="feedback"></a>
 

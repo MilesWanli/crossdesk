@@ -8,8 +8,11 @@
 namespace crossdesk {
 using namespace std::chrono_literals;
 
-UpdateChecker::UpdateChecker(std::string current_version, Fetch fetch)
-    : current_version_(std::move(current_version)), fetch_(std::move(fetch)) {}
+UpdateChecker::UpdateChecker(std::string current_version, Fetch fetch,
+                             bool automatic_checks_enabled)
+    : current_version_(std::move(current_version)),
+      fetch_(std::move(fetch)),
+      automatic_checks_enabled_(automatic_checks_enabled) {}
 
 UpdateChecker::~UpdateChecker() { Stop(); }
 
@@ -33,7 +36,7 @@ bool UpdateChecker::Poll(TimePoint now) {
     return false;
   }
   if (!pending_.valid()) {
-    if (now >= next_check_) {
+    if (automatic_checks_enabled_ && now >= next_check_) {
       RequestCheck(now);
     }
     return false;

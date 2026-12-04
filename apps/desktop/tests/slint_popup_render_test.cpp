@@ -34,6 +34,9 @@ bool VerifyStreamPopups(RenderTestPlatform& platform) {
   // Exercise the Windows toolbar, including shortcuts and privacy controls.
   stream->set_secure_attention_supported(true);
   stream->set_privacy_visible(true);
+  // The capsule belongs to the fullscreen layout; windowed sessions use the
+  // title-bar session bar instead.
+  stream->set_fullscreen_enabled(true);
   stream->show();
   const int top = int(stream->get_video_area_top());
   auto displays = std::make_shared<slint::VectorModel<slint::SharedString>>();

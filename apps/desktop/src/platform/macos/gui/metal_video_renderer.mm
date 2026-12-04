@@ -34,7 +34,9 @@
 - (NSSize)updateViewport;
 @end
 
-@interface CrossDeskStreamTitleView : CrossDeskDecorationView
+// Observes the stream window and re-applies its chrome after AppKit changes the
+// window style. It paints nothing: Slint owns the titlebar content.
+@interface CrossDeskStreamWindowObserver : NSObject
 @property(nonatomic, copy) BOOL (^windowLayoutHandler)(NSWindow* window);
 @property(nonatomic, copy) void (^surfaceInvalidationHandler)(void);
 @property(nonatomic, copy) void (^resizeVideoHandler)(NSWindow*);
@@ -85,44 +87,13 @@
 
 @end
 
-@implementation CrossDeskStreamTitleView {
-  NSTextField* _titleLabel;
-  NSView* _titlebarBackground;
+@implementation CrossDeskStreamWindowObserver {
   __weak NSWindow* _streamWindow;
 }
 
 - (instancetype)initWithWindow:(NSWindow*)window {
-  NSString* title = window.title.length > 0 ? window.title : @"CrossDesk";
-  NSFont* font = [NSFont boldSystemFontOfSize:13.0];
-  const CGFloat text_width =
-      ceil([title sizeWithAttributes:@{NSFontAttributeName : font}].width);
-  self = [super initWithFrame:NSMakeRect(0.0, 0.0, text_width + 10.0, 28.0)];
+  self = [super init];
   if (self != nil) {
-    _titleLabel = [NSTextField labelWithString:title];
-    _titleLabel.font = font;
-    _titleLabel.lineBreakMode = NSLineBreakByClipping;
-    _titleLabel.maximumNumberOfLines = 1;
-    [self addSubview:_titleLabel];
-
-    // Keep the white fill inside the titlebar. AppKit can expose the window
-    // backing behind the floating controls while it composites two Space sizes.
-    NSView* content = window.contentView;
-    NSView* frame = content.superview;
-    _titlebarBackground = [[CrossDeskDecorationView alloc] initWithFrame:NSZeroRect];
-    _titlebarBackground.wantsLayer = YES;
-    _titlebarBackground.layer.backgroundColor = NSColor.whiteColor.CGColor;
-    _titlebarBackground.translatesAutoresizingMaskIntoConstraints = NO;
-    _titlebarBackground.alphaValue =
-        (window.styleMask & NSWindowStyleMaskFullScreen) ? 0 : 1;
-    [frame addSubview:_titlebarBackground positioned:NSWindowBelow relativeTo:nil];
-    [NSLayoutConstraint activateConstraints:@[
-        [_titlebarBackground.leadingAnchor constraintEqualToAnchor:frame.leadingAnchor],
-        [_titlebarBackground.trailingAnchor constraintEqualToAnchor:frame.trailingAnchor],
-        [_titlebarBackground.topAnchor constraintEqualToAnchor:frame.topAnchor],
-        [_titlebarBackground.bottomAnchor constraintEqualToAnchor:content.topAnchor],
-    ]];
-
-    // AppKit can move the title accessory to a toolbar window in fullscreen.
     // Keep observing the window that owns the video surface.
     _streamWindow = window;
     self.windowLayoutPending = YES;
@@ -152,23 +123,8 @@
   return window && self.windowLayoutHandler && self.windowLayoutHandler(window);
 }
 
-- (void)viewDidMoveToWindow {
-  [super viewDidMoveToWindow];
-  self.windowLayoutPending = YES;
-  [self invalidateVideoSurface];
-  [self updateTitleColor];
-}
-
-- (void)viewDidChangeEffectiveAppearance {
-  [super viewDidChangeEffectiveAppearance];
-  [self updateTitleColor];
-  [self invalidateVideoSurface];
-  self.windowLayoutPending = ![self applyWindowLayout];
-}
-
 - (void)windowActivationChanged:(NSNotification*)notification {
   (void)notification;
-  [self updateTitleColor];
 }
 
 - (void)windowDidResize:(NSNotification*)notification {
@@ -183,17 +139,10 @@
 }
 
 - (void)windowWillExitFullscreen:(NSNotification*)notification {
-  // Restore the titlebar fill as the control window shrinks into place.
-  _titlebarBackground.alphaValue = 0;
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = 0.16;
-    _titlebarBackground.animator.alphaValue = 1;
-  } completionHandler:nil];
+  (void)notification;
 }
 
 - (void)windowDidToggleFullscreen:(NSNotification*)notification {
-  _titlebarBackground.alphaValue =
-      (_streamWindow.styleMask & NSWindowStyleMaskFullScreen) ? 0 : 1;
   [self invalidateVideoSurface];
   self.windowLayoutPending = ![self applyWindowLayout];
 }
@@ -204,12 +153,7 @@
 }
 
 - (void)windowDidUpdate:(NSNotification*)notification {
-  NSString *title = _streamWindow.title;
-  if (title && ![_titleLabel.stringValue isEqualToString:title]) {
-    _titleLabel.stringValue = title;
-    [self setFrameSize:NSMakeSize(_titleLabel.fittingSize.width + 10, self.frame.size.height)];
-    self.needsLayout = YES;
-  }
+  (void)notification;
   if (!self.windowLayoutPending) return;
   self.windowLayoutPending = ![self applyWindowLayout];
   [self invalidateVideoSurface];
@@ -221,33 +165,8 @@
   }
 }
 
-- (void)updateTitleColor {
-  // When the fullscreen titlebar is revealed, AppKit hosts the accessory
-  // in a separate window with the system toolbar appearance.
-  if (self.window && self.window != _streamWindow) {
-    _titleLabel.textColor = NSColor.labelColor;
-  } else {
-    _titleLabel.textColor = _streamWindow.isKeyWindow
-                                ? NSColor.blackColor
-                                : [NSColor colorWithWhite:0.45 alpha:1.0];
-  }
-}
-
-- (void)layout {
-  [super layout];
-  const NSSize title_size = _titleLabel.fittingSize;
-  _titleLabel.frame = NSMakeRect(
-      8.0, floor((self.bounds.size.height - title_size.height) * 0.5),
-      title_size.width, title_size.height);
-}
-
-- (BOOL)mouseDownCanMoveWindow {
-  return YES;
-}
-
 - (void)dealloc {
   [[NSNotificationCenter defaultCenter] removeObserver:self];
-  [_titlebarBackground removeFromSuperview];
 }
 
 @end
@@ -328,16 +247,26 @@ const MiniRtcNativeVideoFrame* GetMacNativeFrame(
 // Slint's winit backend creates AppKit windows with transparent backing so
 // transparent Slint items can be composited. Keep the content out of the
 // titlebar. The stream uses a black backing under its video and titlebar views.
+// |full_size_content| keeps the content view under the titlebar so Slint can
+// draw the session bar there. The stream window uses it; every other window
+// keeps its content below the titlebar.
 bool ConfigureNativeWindowChrome(NSWindow* window,
-                                 BOOL titlebar_transparent) {
+                                 BOOL titlebar_transparent,
+                                 bool full_size_content) {
   if (window == nil ||
       (window.styleMask & NSWindowStyleMaskTitled) == 0) {
     return false;
   }
 
   bool layout_changed = false;
-  if ((window.styleMask & NSWindowStyleMaskFullSizeContentView) != 0) {
-    window.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
+  const bool has_full_size =
+      (window.styleMask & NSWindowStyleMaskFullSizeContentView) != 0;
+  if (has_full_size != full_size_content) {
+    if (full_size_content) {
+      window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+    } else {
+      window.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
+    }
     layout_changed = true;
   }
   if (window.titlebarAppearsTransparent != titlebar_transparent) {
@@ -355,13 +284,14 @@ bool ConfigureNativeWindowChrome(NSWindow* window,
     frame_view.needsLayout = YES;
     [frame_view layoutSubtreeIfNeeded];
   }
-  return (window.styleMask & NSWindowStyleMaskFullSizeContentView) == 0 &&
+  return ((window.styleMask & NSWindowStyleMaskFullSizeContentView) != 0) ==
+             full_size_content &&
          window.titlebarAppearsTransparent == titlebar_transparent &&
          window.opaque;
 }
 
 bool RestoreNativeWindowChrome(NSWindow* window) {
-  return ConfigureNativeWindowChrome(window, NO);
+  return ConfigureNativeWindowChrome(window, NO, false);
 }
 
 bool ConfigureStreamWindowChrome(NSWindow* window) {
@@ -369,7 +299,12 @@ bool ConfigureStreamWindowChrome(NSWindow* window) {
     window.backgroundColor = NSColor.blackColor;
     return true;
   }
-  return ConfigureNativeWindowChrome(window, YES);
+  const bool restored = ConfigureNativeWindowChrome(window, YES, true);
+  // The session bar paints its own separation; hide AppKit's titlebar rule.
+  if (@available(macOS 11.0, *)) {
+    window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+  }
+  return restored;
 }
 
 size_t AlignUp(size_t value, size_t alignment) {
@@ -566,7 +501,7 @@ struct MacMetalVideoRenderer::Impl {
   NSView* slint_view = nil;
   CrossDeskMetalVideoView* video_view = nil;
   NSLayoutConstraint* video_top = nil;
-  NSTitlebarAccessoryViewController* title_accessory_controller = nil;
+  CrossDeskStreamWindowObserver* window_observer = nil;
   CAMetalLayer* metal_layer = nil;
   struct DrawableRequest {
     id<CAMetalDrawable> drawable = nil;
@@ -694,18 +629,11 @@ struct MacMetalVideoRenderer::Impl {
       drawable_request.reset();
       drawable_ready = {};
       NSWindow* window = slint_view.window;
-      ((CrossDeskStreamTitleView*)title_accessory_controller.view).resizeVideoHandler = nil;
+      window_observer.resizeVideoHandler = nil;
       if (video_view != nil) {
         [video_view removeFromSuperview];
       }
-      if (title_accessory_controller != nil && window != nil) {
-        const NSUInteger index = [window.titlebarAccessoryViewControllers
-            indexOfObjectIdenticalTo:title_accessory_controller];
-        if (index != NSNotFound) {
-          [window removeTitlebarAccessoryViewControllerAtIndex:index];
-        }
-      }
-      title_accessory_controller = nil;
+      window_observer = nil;
       if (window != nil && !IsStreamWindowFullscreen((__bridge void *)slint_view)) {
         RestoreNativeWindowChrome(window);
         window.titleVisibility = NSWindowTitleVisible;
@@ -1142,17 +1070,19 @@ bool MacMetalVideoRenderer::Attach(void* opaque_slint_view,
         [video.trailingAnchor constraintEqualToAnchor:requested_view.trailingAnchor],
     ]];
 
-    impl_->title_accessory_controller =
-        [[NSTitlebarAccessoryViewController alloc] init];
-    impl_->title_accessory_controller.layoutAttribute =
-        NSLayoutAttributeLeading;
-    CrossDeskStreamTitleView* title_view =
-        [[CrossDeskStreamTitleView alloc] initWithWindow:window];
+    // Slint paints the session bar, including the session title, inside the
+    // extended titlebar. Keep the native window title for Mission Control and
+    // the window menu, but draw no accessory of our own.
+    window.titleVisibility = NSWindowTitleHidden;
+
+    impl_->window_observer =
+        [[CrossDeskStreamWindowObserver alloc] initWithWindow:window];
+    CrossDeskStreamWindowObserver* observer = impl_->window_observer;
     const auto surface_dirty_flag = impl_->native_surface_needs_redraw;
-    title_view.surfaceInvalidationHandler = ^{
+    observer.surfaceInvalidationHandler = ^{
       surface_dirty_flag->store(true, std::memory_order_release);
     };
-    title_view.resizeVideoHandler = ^(NSWindow* resized_window) {
+    observer.resizeVideoHandler = ^(NSWindow* resized_window) {
       // Native zoom runs a nested AppKit loop. Resize notifications continue
       // while the usual main-queue wakeup for a decoded frame is waiting.
       if (impl_->rendered_stream.empty() || resized_window.isMiniaturized ||
@@ -1160,26 +1090,21 @@ bool MacMetalVideoRenderer::Attach(void* opaque_slint_view,
       const CGSize size = impl_->metal_layer.drawableSize;
       DrawFrame(impl_->rendered_stream, size.width, size.height, false);
     };
-    impl_->title_accessory_controller.view = title_view;
-    [window addTitlebarAccessoryViewController:
-                impl_->title_accessory_controller];
-    window.titleVisibility = NSWindowTitleHidden;
+    // Re-apply the extended titlebar after AppKit rebuilds the window chrome,
+    // including when the user reveals the fullscreen titlebar.
+    observer.windowLayoutHandler = ^BOOL(NSWindow* target) {
+      const bool restored = ConfigureStreamWindowChrome(target);
+      target.titleVisibility = NSWindowTitleHidden;
+      return restored && target.titleVisibility == NSWindowTitleHidden;
+    };
 
-    // Adding the title accessory changes AppKit's content layout guide. Commit
-    // it before sizing the video so a newly-created light window does not keep
-    // the transparent full-size titlebar geometry from winit.
+    // The full-size content view changes AppKit's content layout guide. Commit
+    // it before sizing the video so a newly-created window does not keep the
+    // geometry from before the style change.
     NSView* frame_view = window.contentView.superview;
     frame_view.needsLayout = YES;
     [frame_view layoutSubtreeIfNeeded];
     impl_->RestoreVideoViewOrder();
-
-    // Let AppKit move the accessory together with the standard window
-    // buttons, including when the user reveals the fullscreen titlebar.
-    title_view.windowLayoutHandler = ^BOOL(NSWindow* window) {
-      const bool restored = ConfigureStreamWindowChrome(window);
-      window.titleVisibility = NSWindowTitleHidden;
-      return restored && window.titleVisibility == NSWindowTitleHidden;
-    };
     impl_->UpdateVideoGeometry(0.0);
     impl_->native_surface_needs_redraw->store(true,
                                               std::memory_order_release);

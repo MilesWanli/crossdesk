@@ -8,6 +8,7 @@
 #include <tinyfiledialogs.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <chrono>
@@ -73,6 +74,7 @@
 #include "platform/windows/gui/tray/win_tray.h"
 #include "platform/windows/gui/window_fullscreen_shortcut.h"
 #include "platform/windows/gui/window_icons.h"
+#include "platform/windows/gui/window_frame.h"
 #include "platform/windows/gui/window_taskbar.h"
 #include "platform/windows/runtime_daemon.h"
 #include "platform/windows/service/autostart_control.h"
@@ -1084,7 +1086,13 @@ struct GuiApplication::StreamView {
 #if defined(__APPLE__)
   int chrome_attempts = 30;
 #endif
+#if defined(_WIN32)
+  // Winit creates the HWND on a later event-loop turn.
+  int frameless_attempts = 30;
+#endif
   bool was_visible = false;
+  // UI-thread-only presentation state for the title-bar network indicator.
+  gui_detail::NetworkQualityTracker network_quality;
   slint::ComponentHandle<ui::StreamWindow> window = ui::StreamWindow::create();
 
   bool Visible() const {
@@ -1105,6 +1113,10 @@ struct GuiApplication::StreamView {
     const bool maximized = native.is_maximized();
     window->set_fullscreen_enabled(fullscreen);
     window->set_window_maximized(maximized);
+    // The floating capsule is a fullscreen affordance. Windowed sessions use
+    // the title bar, except on platforms that keep native decorations and so
+    // never get a session bar.
+    window->set_control_capsule_enabled(fullscreen || !window->get_custom_titlebar());
     if (position_attempts > 0 || !Visible() || fullscreen || maximized) return;
     const auto size = native.size();
     const float scale = native.scale_factor();
@@ -4404,11 +4416,25 @@ void GuiApplication::InitializeStreamWindow(StreamView& view) {
 #if defined(__linux__) && !defined(__OHOS__)
   stream->window().set_xdg_app_id("crossdesk-remote-control");
   stream->set_custom_titlebar(use_xwayland_gui_);
+  // Native Wayland decorations cannot host the session bar, so that case keeps
+  // the floating capsule in windowed sessions.
+  stream->set_frameless_window(use_xwayland_gui_);
+  stream->set_control_capsule_enabled(!use_xwayland_gui_);
 #endif
 #if defined(_WIN32)
   stream->set_fullscreen_shortcut_label("Ctrl+Alt+F");
+  // The session bar replaces the native caption. The frame is applied once the
+  // native window exists; a failure there restores the decorated window.
+  stream->set_custom_titlebar(true);
+  stream->set_frameless_window(true);
+  stream->set_control_capsule_enabled(false);
 #elif defined(__APPLE__)
   stream->set_fullscreen_shortcut_label("Globe+F");
+  // Keep the native traffic lights and extend the content into the titlebar.
+  stream->set_custom_titlebar(true);
+  stream->set_frameless_window(false);
+  stream->set_titlebar_leading_inset(78.0f);
+  stream->set_control_capsule_enabled(false);
 #endif
   stream->set_control_hand_cursor_supported(SupportsControlHandCursor(ui_->main->window()));
   RegisterFontAwesome(stream->window());
@@ -4436,6 +4462,19 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (view.endpoint_window_number > 1) title += " #" + std::to_string(view.endpoint_window_number);
   stream->set_session_title(UiText(title));
 #if _WIN32
+  if (view.frameless_attempts > 0 && NativeWindowReady(stream->window())) {
+    // Remove the native caption once the HWND exists. A failure keeps the
+    // decorated window and restores the floating capsule so no control is lost.
+    if (ConfigureFramelessStreamWindow(stream->window().win32_hwnd())) {
+      view.frameless_attempts = 0;
+    } else if (--view.frameless_attempts == 0) {
+      LOG_WARN("Falling back to the decorated session window");
+      stream->set_custom_titlebar(false);
+      stream->set_frameless_window(false);
+      stream->set_control_capsule_enabled(true);
+      view.normal_size.height -= kWaylandTitlebarLogicalHeight;
+    }
+  }
   ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd());
   ConfigureWindowsWindowIcons(stream->window().win32_hwnd());
 #elif defined(__APPLE__)
@@ -4729,6 +4768,41 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
             : std::to_string(static_cast<int>(std::lround(*display_rtt))) + " ms";
   }
   stream->set_stats_connection_latency(UiText(connection_latency));
+
+  // Title-bar connection quality. It stays unknown without a fresh peer report
+  // so a stalled transport never keeps showing healthy bars.
+  {
+    const bool connected = status == MiniRtcConnectionConnected;
+    const bool fresh = props->net_traffic_stats_.HasRecentReport(now);
+    gui_detail::NetworkQualitySample sample;
+    sample.connected = connected;
+    sample.has_recent_report = fresh;
+    sample.rtt_ms = display_rtt.value_or(-1.0);
+    sample.loss_rate = net.total_inbound_stats.loss_rate;
+    const int level = view.network_quality.Update(sample, now);
+    stream->set_network_level(level);
+    std::string quality_tooltip = localization::Literal("网络质量", localization_language_index_);
+    if (level != gui_detail::NetworkQualityTracker::kUnknown) {
+      static constexpr std::array<const char*, 5> kLevelKeys = {
+          "网络质量", "网络较差", "网络一般", "网络良好", "网络优秀"};
+      quality_tooltip += " · " +
+          localization::Literal(kLevelKeys[level], localization_language_index_);
+      if (display_rtt) {
+        quality_tooltip += " · " + (*display_rtt < 1
+            ? std::string("<1 ms")
+            : std::to_string(static_cast<int>(std::lround(*display_rtt))) + " ms");
+      }
+      quality_tooltip += " · " + localization::loss_rate[localization_language_index_] +
+          " " + FormatLossRate(net.total_inbound_stats.loss_rate);
+      if (connected) {
+        quality_tooltip += " · " + std::string(mode == MiniRtcTraversalP2P
+            ? localization::connection_mode_direct[localization_language_index_]
+            : mode == MiniRtcTraversalRelay
+                ? localization::connection_mode_relay[localization_language_index_] : "—");
+      }
+    }
+    stream->set_network_tooltip(UiText(quality_tooltip));
+  }
   if (refresh_latency) {
     LOG_DEBUG("Latency stats: remote={} video_ms={} video_samples={} video_endpoint={} "
               "rtt_raw_ms={} rtt_display_ms={}",

@@ -29,7 +29,8 @@ class UpdateChecker {
   enum class Status { Idle, Checking, UpToDate, Available, Failed };
 
   explicit UpdateChecker(std::string current_version,
-                         Fetch fetch = CheckUpdate);
+                         Fetch fetch = CheckUpdate,
+                         bool automatic_checks_enabled = false);
   ~UpdateChecker();
 
   // Manual requests bypass the schedule, but share an already running check.
@@ -55,6 +56,9 @@ class UpdateChecker {
   unsigned int failures_ = 0;
   bool update_available_ = false;
   bool stopped_ = false;
+  // Automatic checks are disabled by default. Manual requests still run and
+  // their results are consumed normally.
+  bool automatic_checks_enabled_ = false;
 };
 
 }  // namespace crossdesk

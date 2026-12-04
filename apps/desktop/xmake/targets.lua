@@ -217,6 +217,13 @@ function setup_targets()
         set_default(false)
         add_files("apps/desktop/tests/connection_status_protocol_test.cpp")
 
+    -- Presentation-only tracker: no session, socket or UI is required.
+    target("network_quality_test")
+        set_kind("binary")
+        set_default(false)
+        add_includedirs("apps/desktop/src/gui")
+        add_files("apps/desktop/tests/network_quality_test.cpp")
+
     target("video_callback_lifetime_test")
         set_kind("binary")
         set_default(false)
@@ -336,6 +343,19 @@ function setup_targets()
         add_deps("crossdesk_ui")
         add_includedirs("apps/desktop/src/gui")
         add_files("apps/desktop/tests/slint_stream_render_test.cpp")
+        add_rules("crossdesk.slint_runtime")
+
+    target("slint_session_bar_test")
+        set_kind("binary")
+        set_languages("c++20")
+        set_default(false)
+        if is_os("windows") then
+            add_cxxflags("/bigobj")
+        end
+        add_packages("slint")
+        add_deps("crossdesk_ui")
+        add_includedirs("apps/desktop/src/gui", "apps/desktop/src/gui/assets/localization")
+        add_files("apps/desktop/tests/slint_session_bar_test.cpp")
         add_rules("crossdesk.slint_runtime")
 
     target("slint_popup_render_test")
@@ -764,6 +784,7 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/gui/window_icons.cpp",
                 "apps/desktop/src/platform/windows/gui/window_fullscreen_shortcut.cpp",
                 "apps/desktop/src/platform/windows/gui/window_taskbar.cpp",
+                "apps/desktop/src/platform/windows/gui/window_frame.cpp",
                 "apps/desktop/src/platform/windows/gui/session_end_observer.cpp",
                 "apps/desktop/src/platform/windows/gui/slint_renderer_probe.cpp",
                 "apps/desktop/src/platform/common/gui/opengl_video_renderer.cpp",

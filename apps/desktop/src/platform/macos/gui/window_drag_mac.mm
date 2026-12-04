@@ -21,6 +21,24 @@ static NSTimeInterval StreamWindowAnimationDuration(NSTimeInterval duration) {
   return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : duration;
 }
 
+// The stream window keeps the content under its titlebar so Slint can draw the
+// session bar there. The content view therefore starts at the window top and
+// cannot be used to measure the titlebar.
+static CGFloat StreamWindowTitlebarHeight(NSWindow* window) {
+  if (window == nil) return 0;
+  const CGFloat frame_height = NSHeight(window.frame);
+  const CGFloat layout_height = NSHeight(window.contentLayoutRect);
+  if (layout_height > 0 && frame_height > layout_height) {
+    return frame_height - layout_height;
+  }
+  // Fall back to the standard buttons when the layout rect is not yet valid.
+  NSButton* zoom = [window standardWindowButton:NSWindowZoomButton];
+  if (zoom != nil && zoom.superview != nil) {
+    return NSMaxY(zoom.superview.frame) - NSMinY(zoom.superview.frame);
+  }
+  return 0;
+}
+
 static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
                                      NSRect target, NSTimeInterval duration,
                                      BOOL displayDuringResize) {
@@ -168,10 +186,12 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
   duration = StreamWindowAnimationDuration(duration);
   NSView* content = window.contentView;
   NSView* frame = content.superview;
+  // The content view covers the whole frame, so measure the titlebar from the
+  // window layout instead of from the content origin.
+  const CGFloat title_height = StreamWindowTitlebarHeight(window);
   NSRect titleRect = frame.bounds;
-  const CGFloat contentTop = NSMaxY([content convertRect:content.bounds toView:frame]);
-  titleRect.size.height = NSMaxY(titleRect) - contentTop;
-  titleRect.origin.y = contentTop;
+  titleRect.size.height = title_height;
+  titleRect.origin.y = NSMaxY(frame.bounds) - title_height;
   NSImage* title = nil;
   if (duration > 0 && !NSIsEmptyRect(titleRect)) {
     NSBitmapImageRep* rep = [frame bitmapImageRepForCachingDisplayInRect:titleRect];

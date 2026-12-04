@@ -21,6 +21,7 @@
 #include "rendering/video_geometry.h"
 #include "runtime/cursor_state_provider.h"
 #include "runtime/gui_runtime.h"
+#include "runtime/network_quality.h"
 
 namespace crossdesk {
 

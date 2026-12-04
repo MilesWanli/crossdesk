@@ -28,7 +28,7 @@ final class Fixture {
         fetch: { completion in
         self.replies.append(completion)
         return { self.cancellations += 1 }
-    }, now: { self.time })
+    }, now: { self.time }, automaticChecksEnabled: true)
     func reply(_ value: String?) {
         replies.last!(value.map { version in
             try! JSONSerialization.data(withJSONObject: ["resultCount": 1, "results": [[
@@ -92,7 +92,65 @@ enum Tests {
 }
 ''')
             binary = Path(directory) / "app-update-tests"
-            subprocess.run(["xcrun", "swiftc", str(source), str(harness), "-o", str(binary)], check=True)
+            module_cache = Path(directory) / "module-cache"
+            module_cache.mkdir(exist_ok=True)
+            subprocess.run(["xcrun", "swiftc", str(source), str(harness),
+                            "-module-cache-path", str(module_cache),
+                            "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
+    def test_automatic_checks_disabled_by_default(self):
+        source = Path(__file__).resolve().parents[1] / "CrossDeskMobile/AppUpdateChecker.swift"
+        with tempfile.TemporaryDirectory(prefix="crossdesk-app-update-default-tests-") as directory:
+            harness = Path(directory) / "Tests.swift"
+            harness.write_text(r'''
+import Foundation
+
+func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
+    if !condition() { fatalError(message) }
+}
+@MainActor
+final class Fixture {
+    var replies: [(Data?) -> Void] = []
+    lazy var checker = AppUpdateChecker(currentVersion: "0.0.1",
+        bundleIdentifier: "com.chunkdash.crossdesk", appStoreID: "6828859211", systemVersion: "17.0",
+        fetch: { completion in
+        self.replies.append(completion)
+        return {}
+    })
+    func reply(_ version: String?) {
+        replies.last!(version.map { v in
+            try! JSONSerialization.data(withJSONObject: ["resultCount": 1, "results": [[
+                "wrapperType": "software", "bundleId": "com.chunkdash.crossdesk",
+                "trackId": 6828859211, "version": v, "minimumOsVersion": "16.0"
+            ]]])
+        })
+    }
+}
+@main
+enum Tests {
+    @MainActor static func main() {
+        let f = Fixture()
+        f.checker.setEnabled(true)
+        f.checker.checkIfNeeded()
+        expect(f.replies.isEmpty, "No automatic checks with the default-off setting")
+        // Manual checks still work and consume their result.
+        f.checker.checkNow()
+        expect(f.replies.count == 1, "Manual check still starts a request")
+        f.reply("0.0.2")
+        expect(f.checker.updateAvailable && f.checker.status == .available, "Manual result is consumed")
+        f.checker.checkIfNeeded()
+        expect(f.replies.count == 1, "Automatic checks remain disabled after a manual result")
+        f.checker.setEnabled(false)
+    }
+}
+''')
+            binary = Path(directory) / "app-update-default-tests"
+            module_cache = Path(directory) / "module-cache"
+            module_cache.mkdir(exist_ok=True)
+            subprocess.run(["xcrun", "swiftc", str(source), str(harness),
+                            "-module-cache-path", str(module_cache),
+                            "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
 
 

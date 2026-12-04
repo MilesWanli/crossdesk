@@ -22,6 +22,8 @@ final class AppUpdateChecker: ObservableObject {
     private var nextAutomaticCheck: Date?
     private var statusBeforeCheck: Status = .idle
     private var enabled = false
+    // Automatic checks are disabled by default. Manual checkNow() still works.
+    private let automaticChecksEnabled: Bool
     private var generation = UUID()
     private var cancelRequest: (() -> Void)?
 
@@ -30,13 +32,15 @@ final class AppUpdateChecker: ObservableObject {
          appStoreID: String = Bundle.main.object(forInfoDictionaryKey: "CrossDeskAppStoreID") as? String ?? "",
          systemVersion: String = AppUpdateChecker.currentSystemVersion,
          fetch: Fetch? = nil,
-         now: @escaping () -> Date = Date.init) {
+         now: @escaping () -> Date = Date.init,
+         automaticChecksEnabled: Bool = false) {
         self.currentVersion = currentVersion
         self.bundleIdentifier = bundleIdentifier
         self.appStoreID = appStoreID
         self.systemVersion = systemVersion
         self.fetch = fetch ?? { AppUpdateChecker.fetchRelease(appStoreID: appStoreID, completion: $0) }
         self.now = now
+        self.automaticChecksEnabled = automaticChecksEnabled
     }
 
     deinit {
@@ -56,7 +60,9 @@ final class AppUpdateChecker: ObservableObject {
     }
 
     /// Reuse this run's result for six hours; failed requests can retry after 15 minutes.
+    /// Automatic checks are opt-in (disabled by default); manual checks always use checkNow().
     func checkIfNeeded() {
+        guard automaticChecksEnabled else { return }
         if let nextAutomaticCheck, now() < nextAutomaticCheck { return }
         checkNow()
     }

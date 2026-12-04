@@ -16,3 +16,6 @@ xcuserdata/
 
 # CLI npm dependencies
 node_modules/
+
+# Personal Claude Code preferences (not shared)
+CLAUDE.local.md

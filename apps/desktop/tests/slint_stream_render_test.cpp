@@ -50,6 +50,9 @@ int main() {
   stream->show();
   stream->set_secure_attention_supported(false);
   stream->set_privacy_visible(true);
+  // The floating capsule is a fullscreen affordance; windowed sessions use the
+  // title-bar session bar. Drive the capsule through the fullscreen layout.
+  stream->set_fullscreen_enabled(true);
   auto rows = std::make_shared<slint::VectorModel<crossdesk::ui::NetworkStatsRow>>();
   stream->set_stats_rows(rows);
   std::vector<crossdesk::ui::NetworkStatsRow> stats(4);
@@ -91,9 +94,10 @@ int main() {
       stream->invoke_end_control_drag();
       settle();
     }
-    // With privacy visible and no Windows shortcuts, the toolbar is 344 px.
-    // Its logo moves to the trailing edge when docked on the right.
-    const int control_x = dock_right ? int(stream->get_video_area_width()) - 344 : 0;
+    // With privacy visible, no Windows shortcuts and the fullscreen minimize
+    // button, the toolbar is 376 px. Its logo moves to the trailing edge when
+    // docked on the right.
+    const int control_x = dock_right ? int(stream->get_video_area_width()) - 376 : 0;
     const slint::LogicalPosition button({float(control_x + (dock_right ? 214 : 250)), top + 19});
     stream->window().dispatch_pointer_move_event(button);
     settle(35); // Include the tooltip that appears before the click.

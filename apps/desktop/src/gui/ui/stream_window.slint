@@ -21,6 +21,30 @@ export struct NetworkStatsRow {
     loss-rate: string,
 }
 
+// Control-center actions are declared once so rows can reference them without
+// duplicating the dispatch logic in every section panel.
+enum ControlCenterAction {
+    none,
+    fullscreen,
+    minimize,
+    maximize,
+    audio,
+    microphone,
+    privacy,
+    mouse,
+    file,
+    stats,
+    disconnect,
+}
+
+struct ControlCenterEntry {
+    label: string,
+    icon: string,
+    section: int,
+    action: ControlCenterAction,
+    enabled: bool,
+}
+
 export global StreamStrings {
     in-out property <string> window-minimize: "Minimize";
     in-out property <string> window-maximize: "Maximize";
@@ -86,6 +110,23 @@ export global StreamStrings {
     in-out property <string> stats-encryption: "Encryption";
     in-out property <string> stats-encryption-enabled: "Enabled";
     in-out property <string> stats-encryption-disabled: "Disabled";
+
+    // Title-bar session bar: network indicator and control center.
+    in-out property <string> control-center: "Control Center";
+    in-out property <string> section-display: "Display";
+    in-out property <string> section-window: "Window";
+    in-out property <string> section-sound: "Sound";
+    in-out property <string> section-security: "Security";
+    in-out property <string> section-peripherals: "Peripherals";
+    in-out property <string> section-tools: "Tools";
+    in-out property <string> section-more: "More";
+    in-out property <string> enter-fullscreen: "Enter fullscreen";
+    in-out property <string> end-session: "End session";
+    in-out property <string> network-quality: "Network quality";
+    in-out property <string> network-excellent: "Excellent";
+    in-out property <string> network-good: "Good";
+    in-out property <string> network-fair: "Fair";
+    in-out property <string> network-poor: "Poor";
 }
 
 struct ControlBarTooltip {
@@ -371,6 +412,75 @@ component VideoSettingRow inherits StreamSettingRow {
     }
 }
 
+// One control-center row. Section rows reveal a detail panel on the left; action
+// rows run their callback directly and use the same metrics either way.
+component ControlCenterRow inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> opens-section: false;
+    in property <bool> selected: false;
+    in property <bool> destructive: false;
+    in property <bool> enabled: true;
+    in property <bool> show-chevron: true;
+    in property <bool> chevron-left: false;
+    callback activated;
+
+    height: 32px;
+    background: !root.enabled ? transparent
+        : row-touch.pressed ? (root.destructive ? #b42318 : ControlStyle.pressed)
+        : root.selected ? ControlStyle.selected
+        : row-touch.has-hover ? ControlStyle.hover : transparent;
+    border-radius: 6px;
+    animate background { duration: 90ms; }
+
+    Text {
+        x: 10px;
+        y: 0px;
+        width: 14px;
+        height: parent.height;
+        text: root.icon;
+        color: !root.enabled ? #a4abb6
+            : root.destructive ? #d92d20 : ControlStyle.icon;
+        font-family: "Font Awesome 6 Free";
+        font-weight: 900;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 32px;
+        y: 0px;
+        width: max(0px, parent.width - 32px - (root.show-chevron ? 22px : 8px));
+        height: parent.height;
+        text: root.label;
+        color: !root.enabled ? #a4abb6
+            : root.destructive ? #d92d20
+            : root.selected ? ControlStyle.selected-text : #30343b;
+        font-size: 12px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.show-chevron: Text {
+        x: parent.width - 20px;
+        y: 0px;
+        width: 14px;
+        height: parent.height;
+        text: root.chevron-left ? FontAwesomeIcons.angle-left : FontAwesomeIcons.angle-right;
+        color: !root.enabled ? #c4cad3 : #98a2b3;
+        font-family: "Font Awesome 6 Free";
+        font-weight: 900;
+        font-size: 10px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    row-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        scroll-event(event) => { accept }
+        clicked => { root.activated(); }
+    }
+}
+
 export component StreamWindow inherits Window {
     in property <string> session-title: "CrossDesk";
     title: root.session-title;
@@ -379,12 +489,25 @@ export component StreamWindow inherits Window {
     preferred-height: 720px + (root.custom-titlebar ? 32px : 0px);
     min-width: 640px;
     min-height: 360px + (root.custom-titlebar ? 32px : 0px);
-    no-frame: root.custom-titlebar;
+    // Windows and Linux X11 draw every window control themselves. macOS keeps
+    // its native traffic lights and only extends the content into the titlebar.
+    no-frame: root.frameless-window;
     background: root.native-video-enabled
         ? transparent : root.custom-titlebar ? transparent : black;
     default-font-size: ImGuiFontStyle.base;
 
     in property <bool> custom-titlebar: false;
+    in property <bool> frameless-window: false;
+    // Reserve the macOS traffic lights when the content extends into the native
+    // titlebar. Zero when the platform draws its own window controls.
+    in property <length> titlebar-leading-inset: 0px;
+    // The floating capsule is a fullscreen-only affordance. Platforms without a
+    // session bar keep it so a windowed session still reaches its controls.
+    in property <bool> control-capsule-enabled: true;
+    out property <bool> control-capsule-visible: root.control-capsule-enabled;
+    // 0 = unknown, then poor / fair / good / excellent.
+    in property <int> network-level: 0;
+    in property <string> network-tooltip;
     in property <bool> control-hand-cursor-supported: true;
     in property <bool> native-video-enabled: false;
     // Export the actual input surface in logical pixels. Native rendering and
@@ -584,20 +707,30 @@ export component StreamWindow inherits Window {
         + 2 * (18px + 4px + 27px + 8px) + (root.sensitivity-error == "" ? 0px : 28px)
         + (root.swap-macos-ctrl-cmd-visible ? 36px : 0px)
         + (root.remote-resolution-visible ? 57px + (root.remote-resolution-feedback == "" ? 0px : 32px) : 0px);
+    // Panels hang from the anchor that opened them. The control center passes
+    // its own origin so the same panels serve the title bar without a copy.
+    // Panel coordinates are relative to the video area, so a title-bar anchor
+    // collapses to the top edge.
+    private property <length> panel-anchor-x:
+        root.control-center-open ? root.control-center-x
+        : control.x;
+    private property <length> panel-anchor-y: root.control-center-open ? 0px : control.y;
+    private property <length> panel-anchor-height: root.control-center-open ? 0px : control.height;
     private property <length> video-menu-height: min(root.settings-content-height,
-        max(control.y, video.height - control.y - root.control-toolbar-height) - root.control-panel-gap);
-    private property <length> video-menu-x: min(max(4px, control.x + video-button.x), video.width - root.video-menu-width - 4px);
+        max(root.panel-anchor-y, video.height - root.panel-anchor-y - root.panel-anchor-height) - root.control-panel-gap);
+    private property <length> video-menu-x: min(max(4px, root.panel-anchor-x + video-button.x), video.width - root.video-menu-width - 4px);
     private property <length> video-menu-y: root.control-panel-y(root.video-menu-height);
     private property <bool> disconnect-menu-open: false;
     private property <length> disconnect-menu-width: min(220px, video.width - 8px);
     private property <length> disconnect-menu-height:
         disconnect-actions.y + disconnect-actions.height + 12px;
     private property <length> disconnect-menu-x: min(max(4px,
-        control.x + close-button.x + close-button.width - root.disconnect-menu-width),
+        root.panel-anchor-x + close-button.x + close-button.width - root.disconnect-menu-width),
         video.width - root.disconnect-menu-width - 4px);
     private property <length> disconnect-menu-y: root.control-panel-y(root.disconnect-menu-height);
     private property <bool> control-menu-open:
-        root.display-menu-open || root.shortcut-menu-open || root.video-menu-open || root.disconnect-menu-open;
+        root.display-menu-open || root.shortcut-menu-open || root.video-menu-open
+        || root.disconnect-menu-open || root.control-center-open;
     out property <bool> local-input-active: root.modal-visible || root.control-menu-open;
     changed control-menu-open => {
         root.keyboard-focus-changed(!root.control-menu-open && !root.modal-visible && input-focus.has-focus);
@@ -702,7 +835,7 @@ export component StreamWindow inherits Window {
     }
     private property <bool> control-tooltip-visible: false;
     private property <ControlBarTooltip> hovered-control: {
-        if root.window-active && !root.control-dragging
+        if root.window-active && !root.control-dragging && root.control-capsule-enabled
             && !root.control-menu-open && !root.fullscreen-transitioning {
             if logo-button.has-hover { return logo-button.tooltip-info; }
             if root.control-expanded && root.control-content-visible {
@@ -735,6 +868,78 @@ export component StreamWindow inherits Window {
     private property <bool> control-docked-left: true;
     private property <bool> control-dragging: false;
     private property <length> control-drag-x: 0px;
+
+    // Session bar geometry. The window controls sit at the trailing edge on
+    // frameless platforms and are absent on macOS, which keeps its own.
+    private property <length> titlebar-window-controls-width:
+        root.frameless-window ? 120px : 0px;
+    // The button grows with its localized label; the measure lives in the bar.
+    private property <length> titlebar-control-center-label-width: 64px;
+    private property <length> titlebar-control-center-width:
+        root.titlebar-control-center-label-width + 38px;
+    private property <length> titlebar-control-center-x:
+        root.width - root.titlebar-window-controls-width - root.titlebar-control-center-width - 6px;
+    private property <length> titlebar-network-width: 34px;
+    private property <length> titlebar-network-x:
+        root.titlebar-control-center-x - root.titlebar-network-width - 2px;
+    private property <color> network-level-color:
+        root.network-level >= 4 ? #18835a
+        : root.network-level == 3 ? #3f9e4d
+        : root.network-level == 2 ? #c99a1e
+        : #d64545;
+    private property <bool> network-tooltip-visible: false;
+    changed network-tooltip => { root.network-tooltip-visible = false; }
+    changed network-level => { root.network-tooltip-visible = false; }
+    // Keep timer operations in the root component. Slint 1.17 emits timer
+    // members on the component that declares them, so calling them from a
+    // nested component can generate an invalid `self->timer` access.
+    callback network-hover-changed(bool);
+    network-hover-changed(hovered) => {
+        root.network-tooltip-visible = false;
+        if (hovered && root.network-tooltip != "") {
+            network-tooltip-timer.restart();
+        } else {
+            network-tooltip-timer.running = false;
+        }
+    }
+    network-tooltip-timer := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if root.network-tooltip != "" { root.network-tooltip-visible = true; }
+        }
+    }
+    // Exposed for the application and UI tests to observe panel state.
+    out property <bool> control-center-open: false;
+    out property <int> control-center-section: -1;
+    private property <length> control-center-width: 236px;
+    private property <length> control-center-x:
+        max(8px, root.width - root.control-center-width - 8px);
+    // Each fly-out sits immediately left of the panel; its own width decides
+    // where the left edge lands.
+    pure function control-center-flyout-x(flyout-width: length) -> length {
+        return max(8px, root.control-center-x - 6px - flyout-width);
+    }
+    // Section index doubles as the fly-out selector; -1 is a plain action row.
+    private property <[ControlCenterEntry]> control-center-rows: [
+        { label: StreamStrings.section-display, icon: FontAwesomeIcons.display, section: 0, action: ControlCenterAction.none, enabled: true },
+        { label: StreamStrings.video-quality, icon: FontAwesomeIcons.sliders, section: 1, action: ControlCenterAction.none, enabled: true },
+        { label: StreamStrings.section-window, icon: FontAwesomeIcons.square-full, section: 2, action: ControlCenterAction.none, enabled: true },
+        { label: StreamStrings.section-sound, icon: FontAwesomeIcons.volume-high, section: 3, action: ControlCenterAction.none, enabled: true },
+        { label: StreamStrings.section-security, icon: FontAwesomeIcons.shield-halved, section: 4, action: ControlCenterAction.none, enabled: root.privacy-visible },
+        { label: StreamStrings.section-peripherals, icon: FontAwesomeIcons.computer-mouse, section: 5, action: ControlCenterAction.none, enabled: true },
+        { label: StreamStrings.section-tools, icon: FontAwesomeIcons.folder-open, section: 6, action: ControlCenterAction.none, enabled: true },
+        { label: StreamStrings.section-more, icon: FontAwesomeIcons.bars, section: 7, action: ControlCenterAction.none, enabled: true },
+    ];
+    private property <length> control-center-rows-height: root.control-center-rows.length * 33px;
+    private property <length> tools-section-height:
+        (root.secure-attention-supported ? root.shortcut-items.length : 0) * 33px + 46px;
+    private property <length> control-center-footer-height: 70px;
+    // Exposed so the application and its tests can reason about the panel
+    // without duplicating the row metrics.
+    out property <length> control-center-height:
+        root.control-center-rows-height + root.control-center-footer-height + 14px;
     // Start flush against the title bar. This remains mutable so a
     // manually dragged control bar keeps its chosen vertical position.
     private property <length> control-pos-y: 0px;
@@ -754,9 +959,9 @@ export component StreamWindow inherits Window {
     private property <length> native-approach-distance: -1px;
 
     pure function control-panel-y(panel-height: length) -> length {
-        let below = control.y + root.control-toolbar-height + root.control-panel-gap;
+        let below = root.panel-anchor-y + root.panel-anchor-height + root.control-panel-gap;
         return below + panel-height <= video.height ? below
-            : max(0px, control.y - root.control-panel-gap - panel-height);
+            : max(0px, root.panel-anchor-y - root.control-panel-gap - panel-height);
     }
 
     function close-control-menus() {
@@ -767,6 +972,24 @@ export component StreamWindow inherits Window {
         root.shortcut-menu-open = false;
         root.video-menu-open = false;
         root.disconnect-menu-open = false;
+        root.control-center-open = false;
+        root.control-center-section = -1;
+    }
+
+    // Route a control-center action through the callback the capsule already
+    // uses, so both entry points share one implementation.
+    function run-control-center-action(action: ControlCenterAction) {
+        root.close-control-menus();
+        if action == ControlCenterAction.fullscreen { root.toggle-fullscreen(); }
+        else if action == ControlCenterAction.minimize { root.minimize-stream-window(); }
+        else if action == ControlCenterAction.maximize { root.toggle-maximize-stream-window(); }
+        else if action == ControlCenterAction.audio { root.toggle-audio(); }
+        else if action == ControlCenterAction.microphone { root.toggle-microphone(); }
+        else if action == ControlCenterAction.privacy { root.toggle-privacy(); }
+        else if action == ControlCenterAction.mouse { root.toggle-mouse-control(); }
+        else if action == ControlCenterAction.file { root.select-file(); }
+        else if action == ControlCenterAction.stats { root.toggle-stats(); }
+        else if action == ControlCenterAction.disconnect { root.disconnect(); }
     }
 
     // Clear UI input ownership when C++ releases the remote input.
@@ -901,6 +1124,7 @@ export component StreamWindow inherits Window {
     }
 
     function arm-control-drag(x: length, y: length) {
+        if !root.control-capsule-enabled { return; }
         root.close-control-menus();
         root.control-drag-start-x = x;
         root.control-drag-start-y = y;
@@ -965,20 +1189,28 @@ export component StreamWindow inherits Window {
 
     is-local-control-area(pointer-x, pointer-y) => {
         if root.modal-visible { return true; }
-        let over-control = pointer-x >= root.control-surface-x
+        // Coordinates here are relative to the video surface, which starts
+        // below the session bar. The bar itself owns its own pointer area; the
+        // control-center panels hang into the top of the video.
+        if root.control-center-open && root.custom-titlebar && !root.fullscreen-enabled
+            && pointer-y >= 6px && pointer-y <= 6px + root.control-center-height
+            && pointer-x >= max(8px, root.control-center-x - 6px - 340px) {
+            return true;
+        }
+        let over-control = root.control-capsule-enabled && pointer-x >= root.control-surface-x
             && pointer-x <= root.control-surface-x + root.control-surface-width
             && pointer-y >= control.y
             && pointer-y <= control.y + control.height;
         let over-stats = root.stats-visible && root.control-content-visible
-            && pointer-x >= control.x && pointer-x <= control.x + control.width
+            && pointer-x >= root.panel-anchor-x && pointer-x <= root.panel-anchor-x + control.width
             && pointer-y >= root.stats-panel-y && pointer-y <= root.stats-panel-y + root.stats-panel-height;
-        let display-menu-x = control.x + display-button.x;
+        let display-menu-x = root.panel-anchor-x + display-button.x;
         let over-display-menu = root.display-menu-open
             && pointer-x >= display-menu-x
             && pointer-x <= display-menu-x + 180px
             && pointer-y >= root.display-menu-y
             && pointer-y <= root.display-menu-y + root.display-menu-height;
-        let shortcut-menu-x = control.x + shortcut-button.x;
+        let shortcut-menu-x = root.panel-anchor-x + shortcut-button.x;
         let over-shortcut-menu = root.secure-attention-supported && root.shortcut-menu-open
             && pointer-x >= shortcut-menu-x
             && pointer-x <= shortcut-menu-x + 180px
@@ -1042,20 +1274,43 @@ export component StreamWindow inherits Window {
             background: #f6f5f4;
             z: 100;
 
-            Text {
-                x: 120px;
-                width: parent.width - 240px;
+            // Keep the native macOS traffic lights clear. Platforms that draw
+            // their own controls start at the leading edge instead.
+            Image {
+                x: root.titlebar-leading-inset + 10px;
+                y: 8px;
+                width: 16px;
+                height: 16px;
+                source: @image-url("../../../resources/linux/crossdesk_16x16.png");
+                image-fit: contain;
+            }
+            titlebar-label := Text {
+                x: root.titlebar-leading-inset + 32px;
+                y: 0px;
+                width: max(0px, root.titlebar-network-x - self.x - 8px);
                 height: parent.height;
                 text: root.session-title;
                 color: root.window-active ? #3d3d3d : #747474;
                 font-size: 12px;
                 font-weight: 600;
-                horizontal-alignment: center;
                 vertical-alignment: center;
                 overflow: elide;
             }
-            stream-title-drag-area := TouchArea {
-                width: parent.width - 120px;
+            // Measure the localized control-center label so the button follows
+            // the language instead of clipping a fixed width.
+            control-center-label := Text {
+                visible: false;
+                text: StreamStrings.control-center;
+                font-size: 11px;
+                changed preferred-width => {
+                    root.titlebar-control-center-label-width = self.preferred-width;
+                }
+            }
+            titlebar-drag-area := TouchArea {
+                x: root.titlebar-leading-inset;
+                y: 0px;
+                width: max(0px, root.titlebar-network-x - root.titlebar-leading-inset - 8px);
+                height: parent.height;
                 property <int> phase: self.pressed ? 1 : 0;
                 changed phase => {
                     root.stream-title-drag(phase, self.mouse-x, self.mouse-y);
@@ -1069,108 +1324,203 @@ export component StreamWindow inherits Window {
                     root.toggle-maximize-stream-window();
                 }
             }
-            stream-minimize-button := Rectangle {
-                x: parent.width - 114px;
+
+            // Connection quality at a glance, with the numbers on hover.
+            network-indicator := Rectangle {
+                x: root.titlebar-network-x;
                 y: 4px;
-                width: 24px;
+                width: root.titlebar-network-width;
                 height: 24px;
-                border-radius: 12px;
-                background: stream-minimize-touch.pressed ? #c0bfbc
-                          : stream-minimize-touch.has-hover ? #deddda
-                          : root.window-active ? #e6e6e6
-                                               : transparent;
-                accessible-role: button;
-                accessible-label: StreamStrings.window-minimize;
-                accessible-action-default => { stream-minimize-touch.clicked(); }
-                Rectangle {
-                    x: 8px;
-                    y: 13px;
-                    width: 8px;
-                    height: 0.75px;
-                    background: root.window-active
-                        || stream-minimize-touch.has-hover
-                        || stream-minimize-touch.pressed ? #454545 : #898989;
+                border-radius: 6px;
+                background: network-touch.has-hover && root.network-tooltip != ""
+                    ? #e6e6e6 : transparent;
+                accessible-role: text;
+                accessible-label: root.network-tooltip != ""
+                    ? root.network-tooltip : StreamStrings.network-quality;
+                for bar[index] in 4: Rectangle {
+                    private property <length> bar-height:
+                        index == 0 ? 4px : index == 1 ? 7px : index == 2 ? 10px : 13px;
+                    private property <bool> lit: index < root.network-level;
+                    x: (parent.width - 18px) / 2 + index * 5px;
+                    y: parent.height - 6px - self.bar-height;
+                    width: 3px;
+                    height: self.bar-height;
+                    border-radius: 1px;
+                    background: self.lit ? root.network-level-color : #c3c8d0;
                 }
-                stream-minimize-touch := TouchArea {
-                    clicked => { root.minimize-stream-window(); }
+                network-touch := TouchArea {
+                    mouse-cursor: default;
+                    scroll-event(event) => { accept }
+                    changed has-hover => {
+                        root.network-hover-changed(self.has-hover);
+                    }
                 }
             }
-            stream-maximize-button := Rectangle {
-                x: parent.width - 74px;
-                y: 4px;
-                width: 24px;
-                height: 24px;
-                border-radius: 12px;
-                background: stream-maximize-touch.pressed ? #c0bfbc
-                          : stream-maximize-touch.has-hover ? #deddda
-                          : root.window-active ? #e6e6e6
-                                               : transparent;
-                accessible-role: button;
-                accessible-label: root.window-maximized ? StreamStrings.window-restore : StreamStrings.window-maximize;
-                accessible-action-default => { stream-maximize-touch.clicked(); }
-                if !root.window-maximized: Rectangle {
-                    x: 8px;
-                    y: 8px;
-                    width: 8px;
-                    height: 8px;
-                    background: transparent;
-                    border-width: 1px;
-                    border-color: root.window-active
-                        || stream-maximize-touch.has-hover
-                        || stream-maximize-touch.pressed ? #454545 : #898989;
-                }
-                if root.window-maximized: Rectangle {
-                    x: 9px;
-                    y: 7px;
-                    width: 8px;
-                    height: 8px;
-                    background: transparent;
-                    border-width: 1px;
-                    border-color: root.window-active
-                        || stream-maximize-touch.has-hover
-                        || stream-maximize-touch.pressed ? #454545 : #898989;
-                }
-                if root.window-maximized: Rectangle {
-                    x: 7px;
-                    y: 9px;
-                    width: 8px;
-                    height: 8px;
-                    background: stream-maximize-button.background;
-                    border-width: 1px;
-                    border-color: root.window-active
-                        || stream-maximize-touch.has-hover
-                        || stream-maximize-touch.pressed ? #454545 : #898989;
-                }
-                stream-maximize-touch := TouchArea {
-                    clicked => { root.toggle-maximize-stream-window(); }
-                }
+            if network-touch.has-hover && root.network-tooltip != "" && network-tooltip-visible: HoverTooltip {
+                text: root.network-tooltip;
+                available-width: min(260px, root.width - 16px);
+                x: min(max(8px, network-indicator.x + network-indicator.width / 2 - self.width / 2),
+                    root.width - self.width - 8px);
+                y: root.titlebar-height + 4px;
+                z: 120;
             }
-            stream-close-button := Rectangle {
-                x: parent.width - 34px;
+
+            control-center-button := Rectangle {
+                x: root.titlebar-control-center-x;
                 y: 4px;
-                width: 24px;
+                width: root.titlebar-control-center-width;
                 height: 24px;
                 border-radius: 12px;
-                background: stream-close-touch.pressed ? #b2161d
-                          : stream-close-touch.has-hover ? #e01b24
-                          : root.window-active ? #e6e6e6
-                                               : transparent;
+                background: control-center-touch.pressed ? #c0bfbc
+                    : root.control-center-open ? #deddda
+                    : control-center-touch.has-hover ? #e6e6e6 : transparent;
                 accessible-role: button;
-                accessible-label: StreamStrings.window-close;
-                accessible-action-default => { stream-close-touch.clicked(); }
-                Path {
-                    width: parent.width;
+                accessible-label: StreamStrings.control-center;
+                accessible-expandable: true;
+                accessible-expanded: root.control-center-open;
+                accessible-action-default => { control-center-touch.clicked(); }
+                Text {
+                    x: 8px;
+                    width: 12px;
                     height: parent.height;
-                    viewbox-width: 24;
-                    viewbox-height: 24;
-                    commands: "M 14.75 14.75 L 8.25 8.25 M 14.75 8.25 L 8.25 14.75";
-                    stroke: stream-close-touch.has-hover
-                        || stream-close-touch.pressed ? white
-                        : root.window-active ? #454545 : #898989;
-                    stroke-width: 1px;
+                    text: FontAwesomeIcons.sliders;
+                    color: root.window-active ? #3d3d3d : #747474;
+                    font-family: "Font Awesome 6 Free";
+                    font-weight: 900;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
-                stream-close-touch := TouchArea {
-                    clicked => { root.close-stream-window(); }
+                Text {
+                    x: 24px;
+                    width: parent.width - 30px;
+                    height: parent.height;
+                    text: StreamStrings.control-center;
+                    color: root.window-active ? #3d3d3d : #747474;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                control-center-touch := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    scroll-event(event) => { accept }
+                    clicked => {
+                        let open = !root.control-center-open;
+                        root.close-control-menus();
+                        root.control-center-open = open;
+                    }
+                }
+            }
+
+            if root.frameless-window: Rectangle {
+                x: parent.width - 120px;
+                y: 0px;
+                width: 120px;
+                height: parent.height;
+                background: transparent;
+                stream-minimize-button := Rectangle {
+                    x: 6px;
+                    y: 4px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: stream-minimize-touch.pressed ? #c0bfbc
+                              : stream-minimize-touch.has-hover ? #deddda
+                              : root.window-active ? #e6e6e6
+                                                   : transparent;
+                    accessible-role: button;
+                    accessible-label: StreamStrings.window-minimize;
+                    accessible-action-default => { stream-minimize-touch.clicked(); }
+                    Rectangle {
+                        x: 8px;
+                        y: 13px;
+                        width: 8px;
+                        height: 0.75px;
+                        background: root.window-active
+                            || stream-minimize-touch.has-hover
+                            || stream-minimize-touch.pressed ? #454545 : #898989;
+                    }
+                    stream-minimize-touch := TouchArea {
+                        clicked => { root.minimize-stream-window(); }
+                    }
+                }
+                stream-maximize-button := Rectangle {
+                    x: 46px;
+                    y: 4px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: stream-maximize-touch.pressed ? #c0bfbc
+                              : stream-maximize-touch.has-hover ? #deddda
+                              : root.window-active ? #e6e6e6
+                                                   : transparent;
+                    accessible-role: button;
+                    accessible-label: root.window-maximized ? StreamStrings.window-restore : StreamStrings.window-maximize;
+                    accessible-action-default => { stream-maximize-touch.clicked(); }
+                    if !root.window-maximized: Rectangle {
+                        x: 8px;
+                        y: 8px;
+                        width: 8px;
+                        height: 8px;
+                        background: transparent;
+                        border-width: 1px;
+                        border-color: root.window-active
+                            || stream-maximize-touch.has-hover
+                            || stream-maximize-touch.pressed ? #454545 : #898989;
+                    }
+                    if root.window-maximized: Rectangle {
+                        x: 9px;
+                        y: 7px;
+                        width: 8px;
+                        height: 8px;
+                        background: transparent;
+                        border-width: 1px;
+                        border-color: root.window-active
+                            || stream-maximize-touch.has-hover
+                            || stream-maximize-touch.pressed ? #454545 : #898989;
+                    }
+                    if root.window-maximized: Rectangle {
+                        x: 7px;
+                        y: 9px;
+                        width: 8px;
+                        height: 8px;
+                        background: stream-maximize-button.background;
+                        border-width: 1px;
+                        border-color: root.window-active
+                            || stream-maximize-touch.has-hover
+                            || stream-maximize-touch.pressed ? #454545 : #898989;
+                    }
+                    stream-maximize-touch := TouchArea {
+                        clicked => { root.toggle-maximize-stream-window(); }
+                    }
+                }
+                stream-close-button := Rectangle {
+                    x: 86px;
+                    y: 4px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: stream-close-touch.pressed ? #b2161d
+                              : stream-close-touch.has-hover ? #e01b24
+                              : root.window-active ? #e6e6e6
+                                                   : transparent;
+                    accessible-role: button;
+                    accessible-label: StreamStrings.window-close;
+                    accessible-action-default => { stream-close-touch.clicked(); }
+                    Path {
+                        width: parent.width;
+                        height: parent.height;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: "M 14.75 14.75 L 8.25 8.25 M 14.75 8.25 L 8.25 14.75";
+                        stroke: stream-close-touch.has-hover
+                            || stream-close-touch.pressed ? white
+                            : root.window-active ? #454545 : #898989;
+                        stroke-width: 1px;
+                    }
+                    stream-close-touch := TouchArea {
+                        clicked => { root.close-stream-window(); }
+                    }
                 }
             }
             SurfaceSeparator {
@@ -1305,7 +1655,9 @@ export component StreamWindow inherits Window {
             control := Rectangle {
                 // Preserve the dock position while moving between macOS Spaces.
                 // Reveal the controls once the window reaches its final position.
-                visible: !root.fullscreen-transitioning;
+                // A windowed session uses the title bar instead, so the capsule
+                // exists only in fullscreen or without a session bar.
+                visible: !root.fullscreen-transitioning && root.control-capsule-enabled;
                 opacity: root.fullscreen-transitioning ? 0 : root.control-idle ? 0.5 : 1;
                 animate opacity {
                     duration: root.fullscreen-transitioning ? 0ms : 160ms;
@@ -1314,12 +1666,13 @@ export component StreamWindow inherits Window {
                 x: root.control-dragging ? root.control-drag-x
                     : root.control-docked-left ? -root.control-edge-offset : parent.width - self.width + root.control-edge-offset;
                 y: min(max(0px, root.control-pos-y), parent.height - self.height);
-                width: root.control-visual-expanded
+                width: !root.control-capsule-enabled ? 0px
+                    : root.control-visual-expanded
                     ? min(80px + 7 * root.control-button-step + root.control-shortcut-width
                         + root.control-privacy-width + root.control-microphone-width + root.control-minimize-width
                         + root.control-disconnect-gap, parent.width)
                     : root.control-toolbar-height;
-                height: root.control-toolbar-height;
+                height: root.control-capsule-enabled ? root.control-toolbar-height : 0px;
                 z: 10;
 
                 if root.control-visual-expanded: StreamControlSurface {
@@ -1535,7 +1888,7 @@ export component StreamWindow inherits Window {
             }
 
             if root.stats-visible && root.control-content-visible: stats-panel := StreamControlSurface {
-                x: control.x; y: root.stats-panel-y;
+                x: root.panel-anchor-x; y: root.stats-panel-y;
                 width: control.width; height: root.stats-panel-height;
                 opacity: root.control-content-progress;
                 z: 10;
@@ -1975,13 +2328,346 @@ export component StreamWindow inherits Window {
                 }
             }
 
+            // The title-bar control center. Sections reveal a detail panel on
+            // the left; every action reuses an existing session callback.
+            if root.control-center-open && root.custom-titlebar && !root.fullscreen-enabled: control-center := StreamControlSurface {
+                x: root.control-center-x;
+                y: 6px;
+                width: root.control-center-width;
+                height: root.control-center-height;
+                z: 110;
+                TouchArea {
+                    mouse-cursor: default;
+                    scroll-event(event) => { accept }
+                }
+                VerticalLayout {
+                    x: 6px; y: 6px; width: parent.width - 12px;
+                    height: parent.height - 12px;
+                    spacing: 1px;
+                    for entry in root.control-center-rows: ControlCenterRow {
+                        label: entry.label;
+                        icon: entry.icon;
+                        opens-section: entry.section >= 0;
+                        show-chevron: entry.section >= 0;
+                        selected: root.control-center-section == entry.section && entry.section >= 0;
+                        enabled: entry.enabled;
+                        activated => {
+                            if entry.section >= 0 {
+                                root.control-center-section =
+                                    root.control-center-section == entry.section ? -1 : entry.section;
+                            } else {
+                                root.run-control-center-action(entry.action);
+                            }
+                        }
+                    }
+                }
+                // Fullscreen and the destructive session action stay pinned to
+                // the bottom, as in the reference layout.
+                Rectangle {
+                    x: 6px;
+                    y: parent.height - root.control-center-footer-height - 6px;
+                    width: parent.width - 12px;
+                    height: 1px;
+                    background: UiSurface.separator;
+                }
+                VerticalLayout {
+                    x: 6px;
+                    y: parent.height - root.control-center-footer-height;
+                    width: parent.width - 12px;
+                    height: root.control-center-footer-height - 6px;
+                    spacing: 1px;
+                    ControlCenterRow {
+                        label: root.fullscreen-enabled ? StreamStrings.exit-fullscreen : StreamStrings.enter-fullscreen;
+                        icon: root.fullscreen-enabled ? FontAwesomeIcons.compress : FontAwesomeIcons.expand;
+                        show-chevron: false;
+                        activated => { root.run-control-center-action(ControlCenterAction.fullscreen); }
+                    }
+                    ControlCenterRow {
+                        label: StreamStrings.end-session;
+                        icon: FontAwesomeIcons.xmark;
+                        show-chevron: false;
+                        destructive: true;
+                        activated => { root.run-control-center-action(ControlCenterAction.disconnect); }
+                    }
+                }
+            }
+
+            // Section detail panels fly out to the left of the control center.
+            if root.control-center-open && root.custom-titlebar && !root.fullscreen-enabled
+                && root.control-center-section == 0: StreamControlSurface {
+                x: root.control-center-flyout-x(self.width);
+                y: 6px;
+                width: 180px;
+                height: min(root.display-menu-height, root.control-center-height);
+                z: 111;
+                TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
+                VerticalLayout {
+                    padding: 6px; spacing: 1px;
+                    for display[index] in root.displays: ControlCenterRow {
+                        label: display;
+                        icon: index == root.selected-display ? FontAwesomeIcons.check : "";
+                        show-chevron: false;
+                        selected: index == root.selected-display;
+                        activated => {
+                            root.selected-display = index;
+                            root.switch-display(index);
+                            root.control-center-section = -1;
+                        }
+                    }
+                }
+            }
+
+            if root.control-center-open && root.custom-titlebar && !root.fullscreen-enabled
+                && root.control-center-section == 1: StreamControlSurface {
+                x: root.control-center-flyout-x(self.width);
+                y: 6px;
+                width: min(320px, root.width - 260px);
+                height: min(root.settings-content-height + 16px, root.control-center-height);
+                z: 111;
+                TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
+                ScrollView {
+                    width: parent.width; height: parent.height;
+                    viewport-width: parent.width;
+                    viewport-height: root.settings-content-height;
+                    horizontal-scrollbar-policy: always-off;
+                    vertical-scrollbar-policy: as-needed;
+                    VerticalLayout {
+                        width: parent.width;
+                        height: root.settings-content-height;
+                        padding: 10px; spacing: 8px;
+                        padding-right: root.settings-content-height > parent.height ? 24px : 10px;
+                        if root.remote-resolution-visible: VerticalLayout {
+                            spacing: 4px;
+                            Text { text: StreamStrings.remote-resolution; color: #5c626c; font-size: 11px; height: 18px; }
+                            SettingsSelect {
+                                height: 27px;
+                                width: parent.width;
+                                maximum-popup-height: 240px;
+                                model: root.remote-resolutions;
+                                current-index <=> root.resolution-selection;
+                                enabled: root.remote-resolution-enabled;
+                                selected(index) => {
+                                    root.change-remote-resolution(index);
+                                    root.restore-confirmed-resolution();
+                                }
+                            }
+                        }
+                        if root.remote-resolution-visible && root.remote-resolution-feedback != "": Text {
+                            text: root.remote-resolution-feedback; wrap: word-wrap;
+                            color: #8b8f95; font-size: 11px; height: 24px;
+                        }
+                        VideoSettingRow {
+                            label: StreamStrings.video-quality;
+                            options: [StreamStrings.quality-low, StreamStrings.quality-medium, StreamStrings.quality-high];
+                            selected: root.video-quality-index; enabled: root.video-settings-enabled;
+                            choose(index) => { root.change-video-settings(index, root.frame-rate-index, root.adaptation-policy-index); }
+                        }
+                        VideoSettingRow {
+                            label: StreamStrings.frame-rate;
+                            options: root.high-frame-rate-supported ? root.all-frame-rates : root.standard-frame-rates;
+                            selected: root.frame-rate-index; enabled: root.video-settings-enabled;
+                            choose(index) => { root.change-video-settings(root.video-quality-index, index, root.adaptation-policy-index); }
+                        }
+                        VideoSettingRow {
+                            label: StreamStrings.adaptation-policy;
+                            options: [StreamStrings.priority-frame-rate, StreamStrings.priority-quality, StreamStrings.priority-balanced];
+                            selected: root.adaptation-policy-index; enabled: root.video-settings-enabled;
+                            choose(index) => { root.change-video-settings(root.video-quality-index, root.frame-rate-index, index); }
+                        }
+                        if !root.video-settings-enabled || root.video-settings-feedback != "": Text {
+                            text: root.video-settings-enabled ? root.video-settings-feedback : StreamStrings.video-settings-unavailable; wrap: word-wrap;
+                            color: #8b8f95; font-size: 11px;
+                        }
+                        SensitivityRow {
+                            label: StreamStrings.mouse-sensitivity;
+                            percent <=> root.mouse-sensitivity-percent;
+                            commit => { root.commit-input-sensitivity(); }
+                        }
+                        SensitivityRow {
+                            label: StreamStrings.wheel-sensitivity;
+                            percent <=> root.wheel-sensitivity-percent;
+                            commit => { root.commit-input-sensitivity(); }
+                        }
+                        if root.swap-macos-ctrl-cmd-visible: HorizontalLayout {
+                            height: 28px; spacing: 8px;
+                            Text {
+                                text: StreamStrings.swap-macos-ctrl-cmd;
+                                color: #5c626c; font-size: 11px; overflow: elide;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                width: 36px; height: 28px; horizontal-stretch: 0;
+                                ToggleSwitch {
+                                    x: 0px; y: (parent.height - self.height) / 2;
+                                    checked <=> root.swap-macos-ctrl-cmd;
+                                    toggled(enabled) => { root.save-swap-macos-ctrl-cmd(enabled); }
+                                }
+                            }
+                        }
+                        if root.sensitivity-error != "": Text {
+                            text: root.sensitivity-error; color: #59636d; font-size: 11px; wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            if root.control-center-open && root.custom-titlebar && !root.fullscreen-enabled
+                && root.control-center-section == 2: StreamControlSurface {
+                x: root.control-center-flyout-x(self.width);
+                y: 6px;
+                width: 180px;
+                height: min(root.disconnect-menu-height, root.control-center-height);
+                z: 111;
+                TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
+                VerticalLayout {
+                    padding: 6px; spacing: 1px;
+                    ControlCenterRow {
+                        label: root.fullscreen-enabled ? StreamStrings.exit-fullscreen : StreamStrings.enter-fullscreen;
+                        icon: root.fullscreen-enabled ? FontAwesomeIcons.compress : FontAwesomeIcons.expand;
+                        show-chevron: false;
+                        activated => { root.run-control-center-action(ControlCenterAction.fullscreen); }
+                    }
+                    ControlCenterRow {
+                        label: StreamStrings.window-minimize;
+                        icon: FontAwesomeIcons.minus;
+                        show-chevron: false;
+                        activated => { root.run-control-center-action(ControlCenterAction.minimize); }
+                    }
+                    ControlCenterRow {
+                        label: root.window-maximized ? StreamStrings.window-restore : StreamStrings.window-maximize;
+                        icon: FontAwesomeIcons.square-full;
+                        show-chevron: false;
+                        activated => { root.run-control-center-action(ControlCenterAction.maximize); }
+                    }
+                }
+            }
+
+            if root.control-center-open && root.custom-titlebar && !root.fullscreen-enabled
+                && root.control-center-section == 3: StreamControlSurface {
+                x: root.control-center-flyout-x(self.width);
+                y: 6px;
+                width: 200px;
+                height: root.microphone-visible ? 76px : 46px;
+                z: 111;
+                TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
+                VerticalLayout {
+                    padding: 6px; spacing: 1px;
+                    ControlCenterRow {
+                        label: root.audio-enabled ? StreamStrings.mute : StreamStrings.audio;
+                        icon: root.audio-enabled ? FontAwesomeIcons.volume-high : FontAwesomeIcons.volume-xmark;
+                        show-chevron: false;
+                        selected: root.audio-enabled;
+                        activated => { root.run-control-center-action(ControlCenterAction.audio); }
+                    }
+                    if root.microphone-visible: ControlCenterRow {
+                        label: root.microphone-tooltip;
+                        icon: root.microphone-pending ? FontAwesomeIcons.hourglass-half : FontAwesomeIcons.microphone;
+                        show-chevron: false;
+                        selected: root.microphone-active;
+                        activated => { root.run-control-center-action(ControlCenterAction.microphone); }
+                    }
+                }
+            }
+
+            if root.control-center-open && root.custom-titlebar && !root.fullscreen-enabled
+                && root.control-center-section == 4: StreamControlSurface {
+                x: root.control-center-flyout-x(self.width);
+                y: 6px;
+                width: 200px;
+                height: 46px;
+                z: 111;
+                TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
+                VerticalLayout {
+                    padding: 6px; spacing: 1px;
+                    ControlCenterRow {
+                        label: root.privacy-status-text;
+                        icon: FontAwesomeIcons.user-secret;
+                        show-chevron: false;
+                        selected: root.privacy-active;
+                        enabled: root.privacy-visible && root.privacy-can-toggle;
+                        activated => { root.run-control-center-action(ControlCenterAction.privacy); }
+                    }
+                }
+            }
+
+            if root.control-center-open && root.custom-titlebar && !root.fullscreen-enabled
+                && root.control-center-section == 5: StreamControlSurface {
+                x: root.control-center-flyout-x(self.width);
+                y: 6px;
+                width: 180px;
+                height: 46px;
+                z: 111;
+                TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
+                VerticalLayout {
+                    padding: 6px; spacing: 1px;
+                    ControlCenterRow {
+                        label: root.mouse-control-enabled ? StreamStrings.release-mouse : StreamStrings.control-mouse;
+                        icon: FontAwesomeIcons.computer-mouse;
+                        show-chevron: false;
+                        selected: root.mouse-control-enabled;
+                        activated => { root.run-control-center-action(ControlCenterAction.mouse); }
+                    }
+                }
+            }
+
+            if root.control-center-open && root.custom-titlebar && !root.fullscreen-enabled
+                && root.control-center-section == 6: StreamControlSurface {
+                x: root.control-center-flyout-x(self.width);
+                y: 6px;
+                width: 190px;
+                height: root.tools-section-height;
+                z: 111;
+                TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
+                VerticalLayout {
+                    padding: 6px; spacing: 1px;
+                    // Shortcut targets live here because the capsule that owns
+                    // the standalone shortcut menu is hidden while windowed.
+                    for shortcut in root.shortcut-items: ControlCenterRow {
+                        label: shortcut;
+                        icon: FontAwesomeIcons.keyboard;
+                        show-chevron: false;
+                        enabled: root.secure-attention-supported;
+                        activated => {
+                            root.send-shortcut(shortcut);
+                            root.control-center-section = -1;
+                        }
+                    }
+                    ControlCenterRow {
+                        label: root.stats-visible ? StreamStrings.hide-stats : StreamStrings.show-stats;
+                        icon: FontAwesomeIcons.signal;
+                        show-chevron: false;
+                        selected: root.stats-visible;
+                        activated => { root.run-control-center-action(ControlCenterAction.stats); }
+                    }
+                }
+            }
+
+            if root.control-center-open && root.custom-titlebar && !root.fullscreen-enabled
+                && root.control-center-section == 7: StreamControlSurface {
+                x: root.control-center-flyout-x(self.width);
+                y: 6px;
+                width: 180px;
+                height: 46px;
+                z: 111;
+                TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
+                VerticalLayout {
+                    padding: 6px; spacing: 1px;
+                    ControlCenterRow {
+                        label: StreamStrings.select-file;
+                        icon: FontAwesomeIcons.folder-open;
+                        show-chevron: false;
+                        activated => { root.run-control-center-action(ControlCenterAction.file); }
+                    }
+                }
+            }
+
             if root.display-menu-open: display-menu := StreamControlSurface {
                 private property <length> expanded-height: root.display-menu-height;
                 private property <int> hovered-index:
                     display-touch.has-hover && display-touch.mouse-y >= 8px
                         && floor((display-touch.mouse-y - 8px) / 30px) < root.displays.length
                     ? floor((display-touch.mouse-y - 8px) / 30px) : -1;
-                x: control.x + display-button.x;
+                x: root.panel-anchor-x + display-button.x;
                 y: root.display-menu-y;
                 width: 180px;
                 height: self.expanded-height * root.display-menu-progress;
@@ -2043,7 +2729,7 @@ export component StreamWindow inherits Window {
             }
 
             if root.secure-attention-supported && root.shortcut-menu-open: StreamControlSurface {
-                x: control.x + shortcut-button.x; y: root.shortcut-menu-y;
+                x: root.panel-anchor-x + shortcut-button.x; y: root.shortcut-menu-y;
                 width: 180px; height: root.shortcut-menu-height; z: 11;
                 TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
                 VerticalLayout {
